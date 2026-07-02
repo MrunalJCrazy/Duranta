@@ -122,6 +122,17 @@ int do_nrMeasurementReport_SA(long trigger_to_measid,
                               uint8_t *buffer,
                               size_t buffer_size);
 
+int do_nrMDTMeasurementReport_SA(long trigger_to_measid,
+                                 long trigger_quantity,
+                                 long rs_type,
+                                 uint16_t Nid_cell,
+                                 int rsrp_index,
+                                 bool neighbor_cell_valid,
+                                 uint16_t neighbor_Nid_cell,
+                                 int neighbor_rsrp_index,
+                                 uint8_t *buffer,
+                                 size_t buffer_size);
+
 int do_NR_RRCReconfigurationComplete_for_nsa(uint8_t *buffer, size_t buffer_size, NR_RRC_TransactionIdentifier_t Transaction_id);
 
 int do_NR_RRCReconfigurationComplete(uint8_t *buffer, size_t buffer_size, const uint8_t Transaction_id);

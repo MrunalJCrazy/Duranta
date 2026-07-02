@@ -12,6 +12,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <string.h>
 #include "collection/tree.h"
 #include "collection/linear_alloc.h"
@@ -36,6 +37,19 @@
 #include "openair2/LAYER2/nr_pdcp/nr_pdcp_configuration.h"
 #include "openair2/LAYER2/nr_rlc/nr_rlc_configuration.h"
 #include "openair2/SDAP/nr_sdap/nr_sdap_configuration.h"
+
+typedef struct nr_mdt_report_s {
+  time_t received_time;
+  uint32_t ue_rrc_id;
+  NR_MeasId_t measId;
+  uint16_t serving_cell_id;
+  int serving_rsrp_dBm;
+  int serving_rsrp_index;
+  uint16_t neighbor_cell_id;
+  int neighbor_rsrp_dBm;
+  int neighbor_rsrp_index;
+  bool has_neighbor;
+} nr_mdt_report_t;
 
 typedef enum {
   NR_RRC_OK=0,
@@ -185,6 +199,8 @@ typedef struct gNB_RRC_UE_s {
   NR_MeasConfig_t                   *measConfig;
   nr_handover_context_t *ho_context;
   NR_MeasResults_t                  *measResults;
+  seq_arr_t                          mdt_reports;
+  uint32_t                           mdt_report_count;
 
   bool as_security_active;
   bool f1_ue_context_active;

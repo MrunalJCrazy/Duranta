@@ -48,6 +48,42 @@
 #define MAX_MEAS_ID 64
 #define MAX_QUANTITY_CONFIG 2
 #define NUMBER_OF_NEIGHBORING_CELLS_MAX 1
+#define NR_MDT_LOG_BUFFER_SIZE 64
+
+typedef enum {
+  NR_MDT_TRIGGER_NONE = 0,
+  NR_MDT_TRIGGER_ENABLE,
+  NR_MDT_TRIGGER_RSRP_DROP,
+  NR_MDT_TRIGGER_LOW_RSRP,
+  NR_MDT_TRIGGER_MEAS_UPDATE,
+  NR_MDT_TRIGGER_PERIODIC,
+} nr_mdt_trigger_reason_t;
+
+typedef struct nr_mdt_sample_s {
+  uint32_t frame;
+  uint16_t hfn;
+  uint8_t gnb_index;
+  uint16_t Nid_cell;
+  bool is_csi_meas;
+  bool is_neighboring_cell;
+  int rsrp_dBm;
+  int delta_rsrp_dB;
+  nr_mdt_trigger_reason_t reason;
+} nr_mdt_sample_t;
+
+typedef struct nr_mdt_state_s {
+  bool enabled;
+  bool logging_active;
+  bool config_received;
+  int trigger_drop_threshold_db;
+  int low_rsrp_threshold_db;
+  int last_rsrp_dBm;
+  bool last_rsrp_valid;
+  uint32_t sample_count;
+  uint32_t flush_count;
+  uint32_t next_index;
+  nr_mdt_sample_t samples[NR_MDT_LOG_BUFFER_SIZE];
+} nr_mdt_state_t;
 
 typedef enum {
   nr_SecondaryCellGroupConfig_r15=0,
@@ -197,6 +233,7 @@ typedef struct rrcPerNB {
   NR_UE_RRC_SI_INFO SInfo;
   NR_RSRP_Range_t s_measure;
   l3_measurements_t l3_measurements;
+  nr_mdt_state_t mdt;
 } rrcPerNB_t;
 
 typedef struct NR_UE_RRC_INST_s {

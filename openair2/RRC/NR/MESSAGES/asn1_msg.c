@@ -961,6 +961,29 @@ int do_nrMeasurementReport_SA(long trigger_to_measid,
   return ((enc_rval.encoded + 7) / 8);
 }
 
+int do_nrMDTMeasurementReport_SA(long trigger_to_measid,
+                                 long trigger_quantity,
+                                 long rs_type,
+                                 uint16_t Nid_cell,
+                                 int rsrp_index,
+                                 bool neighbor_cell_valid,
+                                 uint16_t neighbor_Nid_cell,
+                                 int neighbor_rsrp_index,
+                                 uint8_t *buffer,
+                                 size_t buffer_size)
+{
+  return do_nrMeasurementReport_SA(trigger_to_measid,
+                                   trigger_quantity,
+                                   rs_type,
+                                   Nid_cell,
+                                   rsrp_index,
+                                   neighbor_cell_valid,
+                                   neighbor_Nid_cell,
+                                   neighbor_rsrp_index,
+                                   buffer,
+                                   buffer_size);
+}
+
 int do_NR_DLInformationTransfer(uint8_t *buffer,
                                 size_t buffer_len,
                                 uint8_t transaction_id,

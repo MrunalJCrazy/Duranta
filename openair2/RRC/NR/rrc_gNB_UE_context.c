@@ -56,6 +56,7 @@ rrc_gNB_ue_context_t *rrc_gNB_allocate_new_ue_context(gNB_RRC_INST *rrc_instance
     return NULL;
   }
   new_p->ue_context.rrc_ue_id = uid_linear_allocator_new(&rrc_instance_pP->uid_allocator) + 1;
+  seq_arr_init(&new_p->ue_context.mdt_reports, sizeof(nr_mdt_report_t));
   rrc_gNB_ue_context_update_time(new_p);
 
   LOG_D(NR_RRC, "Returning new RRC UE context RRC ue id: %d\n", new_p->ue_context.rrc_ue_id);
@@ -117,6 +118,7 @@ void rrc_gNB_free_mem_ue_context(rrc_gNB_ue_context_t *const ue_context_pP)
 //-----------------------------------------------------------------------------
 {
   LOG_T(NR_RRC, " Clearing UE context 0x%p (free internal structs)\n", ue_context_pP);
+  seq_arr_free(&ue_context_pP->ue_context.mdt_reports, NULL);
   free(ue_context_pP);
 }
 

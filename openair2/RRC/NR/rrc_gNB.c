@@ -1646,6 +1646,68 @@ static void process_Periodical_Measurement_Report(gNB_RRC_UE_t *ue_ctxt, NR_Meas
   measurementReport->criticalExtensions.choice.measurementReport = NULL;
 }
 
+static void store_mdt_report(gNB_RRC_UE_t *ue_ctxt, const NR_MeasurementReport_t *measurementReport)
+{
+  if (measurementReport == NULL || measurementReport->criticalExtensions.present != NR_MeasurementReport__criticalExtensions_PR_measurementReport
+      || measurementReport->criticalExtensions.choice.measurementReport == NULL) {
+    return;
+  }
+
+  const NR_MeasurementReport_IEs_t *mr = measurementReport->criticalExtensions.choice.measurementReport;
+  const NR_MeasResults_t *results = &mr->measResults;
+  nr_mdt_report_t report = {0};
+  report.received_time = time(NULL);
+  report.ue_rrc_id = ue_ctxt->rrc_ue_id;
+  report.measId = results->measId;
+
+  if (results->measResultServingMOList.list.count > 0) {
+    const NR_MeasResultServMO_t *serv = results->measResultServingMOList.list.array[0];
+    if (serv->measResultServingCell.physCellId) {
+      report.serving_cell_id = *serv->measResultServingCell.physCellId;
+    }
+    const struct NR_MeasResultNR__measResult__cellResults *cellResults = &serv->measResultServingCell.measResult.cellResults;
+    if (cellResults->resultsSSB_Cell && cellResults->resultsSSB_Cell->rsrp) {
+      report.serving_rsrp_index = *cellResults->resultsSSB_Cell->rsrp;
+      report.serving_rsrp_dBm = report.serving_rsrp_index + 157;
+    }
+    if (cellResults->resultsCSI_RS_Cell && cellResults->resultsCSI_RS_Cell->rsrp) {
+      report.serving_rsrp_index = *cellResults->resultsCSI_RS_Cell->rsrp;
+      report.serving_rsrp_dBm = report.serving_rsrp_index + 157;
+    }
+  }
+
+  if (results->measResultNeighCells && results->measResultNeighCells->present == NR_MeasResults__measResultNeighCells_PR_measResultListNR
+      && results->measResultNeighCells->choice.measResultListNR->list.count > 0) {
+    const NR_MeasResultNR_t *neigh = results->measResultNeighCells->choice.measResultListNR->list.array[0];
+    if (neigh->physCellId) {
+      report.neighbor_cell_id = *neigh->physCellId;
+      report.has_neighbor = true;
+    }
+    const struct NR_MeasResultNR__measResult__cellResults *cellResults = &neigh->measResult.cellResults;
+    if (cellResults->resultsSSB_Cell && cellResults->resultsSSB_Cell->rsrp) {
+      report.neighbor_rsrp_index = *cellResults->resultsSSB_Cell->rsrp;
+      report.neighbor_rsrp_dBm = report.neighbor_rsrp_index + 157;
+    }
+    if (cellResults->resultsCSI_RS_Cell && cellResults->resultsCSI_RS_Cell->rsrp) {
+      report.neighbor_rsrp_index = *cellResults->resultsCSI_RS_Cell->rsrp;
+      report.neighbor_rsrp_dBm = report.neighbor_rsrp_index + 157;
+    }
+  }
+
+  seq_arr_push_back(&ue_ctxt->mdt_reports, &report, sizeof(report));
+  ue_ctxt->mdt_report_count++;
+
+  LOG_I(NR_RRC,
+        "[MDT][gNB UE %d] stored report #%u measId=%d serving_cell=%u serving_RSRP=%d dBm neighbor_cell=%u neighbor_RSRP=%d dBm\n",
+        ue_ctxt->rrc_ue_id,
+        ue_ctxt->mdt_report_count,
+        report.measId,
+        report.serving_cell_id,
+        report.serving_rsrp_dBm,
+        report.neighbor_cell_id,
+        report.neighbor_rsrp_dBm);
+}
+
 static void process_Event_Based_Measurement_Report(gNB_RRC_INST *rrc,
                                                    gNB_RRC_UE_t *ue,
                                                    NR_ReportConfigNR_t *report,
@@ -1778,6 +1840,8 @@ static void rrc_gNB_process_MeasurementReport(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
 
   if (LOG_DEBUGFLAG(DEBUG_ASN1))
     xer_fprint(stdout, &asn_DEF_NR_MeasurementReport, (void *)measurementReport);
+
+  store_mdt_report(UE, measurementReport);
 
   NR_MeasConfig_t *meas_config = UE->measConfig;
   if (meas_config == NULL) {

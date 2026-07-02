@@ -140,6 +140,149 @@ static void nr_rrc_trigger_mac_ra(NR_UE_RRC_INST_t *rrc, nr_mac_ra_start_cause_t
   nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
 }
 
+static const char *nr_mdt_reason_to_string(nr_mdt_trigger_reason_t reason)
+{
+  switch (reason) {
+    case NR_MDT_TRIGGER_ENABLE:
+      return "enable";
+    case NR_MDT_TRIGGER_RSRP_DROP:
+      return "rsrp_drop";
+    case NR_MDT_TRIGGER_LOW_RSRP:
+      return "low_rsrp";
+    case NR_MDT_TRIGGER_MEAS_UPDATE:
+      return "meas_update";
+    case NR_MDT_TRIGGER_PERIODIC:
+      return "periodic";
+    default:
+      return "none";
+  }
+}
+
+static void nr_rrc_mdt_reset(rrcPerNB_t *rrcNB)
+{
+  memset(&rrcNB->mdt, 0, sizeof(rrcNB->mdt));
+  rrcNB->mdt.trigger_drop_threshold_db = 3;
+  rrcNB->mdt.low_rsrp_threshold_db = -100;
+}
+
+static void nr_rrc_mdt_enable(rrcPerNB_t *rrcNB, instance_t ue_id, int gnb_index)
+{
+  if (!rrcNB->mdt.config_received) {
+    nr_rrc_mdt_reset(rrcNB);
+    rrcNB->mdt.config_received = true;
+  }
+
+  rrcNB->mdt.enabled = true;
+  rrcNB->mdt.logging_active = true;
+  LOG_I(NR_RRC,
+        "[UE %ld][gNB %d] MDT logging enabled (drop >= %d dB, low_rsrp <= %d dBm)\n",
+        ue_id,
+        gnb_index,
+        rrcNB->mdt.trigger_drop_threshold_db,
+        rrcNB->mdt.low_rsrp_threshold_db);
+}
+
+static void nr_rrc_mdt_store_sample(NR_UE_RRC_INST_t *rrc,
+                                    rrcPerNB_t *rrcNB,
+                                    instance_t ue_id,
+                                    int gnb_index,
+                                    uint16_t Nid_cell,
+                                    bool is_csi_meas,
+                                    bool is_neighboring_cell,
+                                    int rsrp_dBm,
+                                    int delta_rsrp_dB,
+                                    nr_mdt_trigger_reason_t reason)
+{
+  nr_mdt_state_t *mdt = &rrcNB->mdt;
+  if (!mdt->enabled)
+    return;
+
+  nr_mdt_sample_t *sample = &mdt->samples[mdt->next_index];
+  sample->frame = (uint32_t)rrc->current_frame;
+  sample->hfn = (uint16_t)rrc->current_hfn;
+  sample->gnb_index = (uint8_t)gnb_index;
+  sample->Nid_cell = Nid_cell;
+  sample->is_csi_meas = is_csi_meas;
+  sample->is_neighboring_cell = is_neighboring_cell;
+  sample->rsrp_dBm = rsrp_dBm;
+  sample->delta_rsrp_dB = delta_rsrp_dB;
+  sample->reason = reason;
+
+  mdt->next_index = (mdt->next_index + 1) % NR_MDT_LOG_BUFFER_SIZE;
+  if (mdt->sample_count < NR_MDT_LOG_BUFFER_SIZE)
+    mdt->sample_count++;
+
+  LOG_D(NR_RRC,
+        "[UE %ld][gNB %d][MDT] sample reason=%s cell=%u %s%s RSRP=%d dBm delta=%d dB\n",
+        ue_id,
+        gnb_index,
+        nr_mdt_reason_to_string(reason),
+        Nid_cell,
+        is_neighboring_cell ? "neighbor" : "serving",
+        is_csi_meas ? " csi" : " ssb",
+        rsrp_dBm,
+        delta_rsrp_dB);
+
+  if (mdt->sample_count == NR_MDT_LOG_BUFFER_SIZE) {
+    LOG_I(NR_RRC, "[UE %ld][gNB %d][MDT] buffer full, flushing logged samples\n", ue_id, gnb_index);
+  }
+}
+
+static void nr_rrc_mdt_flush_report(rrcPerNB_t *rrcNB, instance_t ue_id, int gnb_index, const char *reason)
+{
+  nr_mdt_state_t *mdt = &rrcNB->mdt;
+  if (!mdt->enabled || mdt->sample_count == 0)
+    return;
+
+  LOG_I(NR_RRC,
+        "[UE %ld][gNB %d][MDT] report #%u flush_reason=%s samples=%u\n",
+        ue_id,
+        gnb_index,
+        mdt->flush_count + 1,
+        reason,
+        mdt->sample_count);
+
+  uint32_t start = (mdt->next_index + NR_MDT_LOG_BUFFER_SIZE - mdt->sample_count) % NR_MDT_LOG_BUFFER_SIZE;
+  for (uint32_t i = 0; i < mdt->sample_count; i++) {
+    nr_mdt_sample_t *sample = &mdt->samples[(start + i) % NR_MDT_LOG_BUFFER_SIZE];
+    uint8_t buffer[NR_RRC_BUF_SIZE];
+    const long trigger_to_measid = rrcNB->l3_measurements.trigger_to_measid > 0 ? rrcNB->l3_measurements.trigger_to_measid : 1;
+    const long trigger_quantity = NR_MeasTriggerQuantityOffset_PR_rsrp;
+    const long rs_type = NR_NR_RS_Type_ssb;
+    const int rsrp_index = get_rsrp_index(sample->rsrp_dBm);
+    const int neighbor_rsrp_index = get_rsrp_index(sample->rsrp_dBm);
+    const uint8_t size = do_nrMDTMeasurementReport_SA(trigger_to_measid,
+                  trigger_quantity,
+                  rs_type,
+                  sample->Nid_cell,
+                  rsrp_index,
+                  false,
+                  sample->Nid_cell,
+                  neighbor_rsrp_index,
+                  buffer,
+                  sizeof(buffer));
+
+    int srb_id = 1;
+    nr_pdcp_data_req_srb(ue_id, srb_id, 0, size, buffer, deliver_pdu_srb_rlc, NULL);
+    LOG_I(NR_RRC,
+      "[UE %ld][gNB %d][MDT] sent ASN.1 report #%u frame=%u cell=%u %s%s RSRP=%d dBm delta=%d reason=%s\n",
+          ue_id,
+          gnb_index,
+          i + 1,
+          sample->frame,
+          sample->Nid_cell,
+          sample->is_neighboring_cell ? "neighbor" : "serving",
+          sample->is_csi_meas ? " csi" : " ssb",
+          sample->rsrp_dBm,
+          sample->delta_rsrp_dB,
+          nr_mdt_reason_to_string(sample->reason));
+  }
+
+  mdt->flush_count++;
+  mdt->sample_count = 0;
+  mdt->next_index = 0;
+}
+
 NR_UE_RRC_INST_t *get_NR_UE_rrc_inst(int instance)
 {
   AssertFatal(instance >= 0 && instance < MAX_NUM_NR_UE_INST, "RRC instance %d out of bounds\n", instance);
@@ -2762,6 +2905,7 @@ static int nr_rrc_ue_decode_dcch(NR_UE_RRC_INST_t *rrc,
         case NR_DL_DCCH_MessageType__c1_PR_ueInformationRequest_r16:
         case NR_DL_DCCH_MessageType__c1_PR_dlInformationTransferMRDC_r16:
         case NR_DL_DCCH_MessageType__c1_PR_loggedMeasurementConfiguration_r16:
+          nr_rrc_mdt_enable(&rrc->perNB[gNB_indexP], rrc->ue_id, gNB_indexP);
         case NR_DL_DCCH_MessageType__c1_PR_spare3:
         case NR_DL_DCCH_MessageType__c1_PR_spare2:
         case NR_DL_DCCH_MessageType__c1_PR_spare1:
@@ -3155,6 +3299,37 @@ static void nr_rrc_handle_meas_indication(NR_UE_RRC_INST_t *rrc, NRRrcMacMeasDat
           meas_ind->rsrp_dBm);
 
     nr_ue_meas_filtering(rrcNB, meas_cell, meas_ind->Nid_cell, meas_ind->is_csi_meas, meas_ind->rsrp_dBm);
+    if (rrcNB->mdt.enabled) {
+      int current_rsrp = meas_ind->rsrp_dBm;
+      int delta_rsrp = rrcNB->mdt.last_rsrp_valid ? rrcNB->mdt.last_rsrp_dBm - current_rsrp : 0;
+      nr_mdt_trigger_reason_t reason = NR_MDT_TRIGGER_MEAS_UPDATE;
+      bool trigger = false;
+
+      if (!rrcNB->mdt.last_rsrp_valid) {
+        trigger = true;
+        reason = NR_MDT_TRIGGER_ENABLE;
+      } else if (current_rsrp <= rrcNB->mdt.low_rsrp_threshold_db) {
+        trigger = true;
+        reason = NR_MDT_TRIGGER_LOW_RSRP;
+      } else if (delta_rsrp >= rrcNB->mdt.trigger_drop_threshold_db) {
+        trigger = true;
+        reason = NR_MDT_TRIGGER_RSRP_DROP;
+      }
+
+      if (rrcNB->mdt.logging_active) {
+        nr_rrc_mdt_store_sample(rrc, rrcNB, rrc->ue_id, meas_ind->gnb_index, meas_ind->Nid_cell, meas_ind->is_csi_meas,
+                                meas_ind->is_neighboring_cell, current_rsrp, delta_rsrp, reason);
+      }
+
+      if (rrcNB->mdt.logging_active) {
+        nr_rrc_mdt_flush_report(rrcNB, rrc->ue_id, meas_ind->gnb_index, nr_mdt_reason_to_string(reason));
+      } else if (rrcNB->mdt.sample_count == NR_MDT_LOG_BUFFER_SIZE) {
+        nr_rrc_mdt_flush_report(rrcNB, rrc->ue_id, meas_ind->gnb_index, "buffer_full");
+      }
+
+      rrcNB->mdt.last_rsrp_dBm = current_rsrp;
+      rrcNB->mdt.last_rsrp_valid = true;
+    }
     nr_ue_check_meas_report(rrc, meas_ind->gnb_index);
   }
 }
